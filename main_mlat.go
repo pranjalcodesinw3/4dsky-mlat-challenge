@@ -100,10 +100,11 @@ type AircraftHistory struct {
 	ADSBTime time.Time
 }
 
-// Global aggregator
+// Global aggregator and track manager
 var (
 	globalAggregator *aggregator.Aggregator
 	aggregatorOnce   sync.Once
+	trackManager     *mlat.TrackManager
 )
 
 func getAggregator() *aggregator.Aggregator {
@@ -189,6 +190,7 @@ func mlatProcessor(ctx context.Context) {
 				globalStats.adsbPositions, globalStats.mlatRejVelocity, len(globalStats.history))
 			globalStats.mu.Unlock()
 			agg.Cleanup()
+			trackManager.Prune(time.Now())
 		case <-ticker.C:
 			readyICAOs := agg.GetReadyForMLAT()
 
@@ -265,6 +267,9 @@ func mlatProcessor(ctx context.Context) {
 				globalStats.history[icao].Time = now
 				globalStats.mu.Unlock()
 
+				// Feed position into EKF track smoother
+				smoothed := trackManager.ProcessFix(icao, pos, now)
+
 				fmt.Printf("\n============ MLAT POSITION ============\n")
 				fmt.Printf("  ICAO:      %s\n", icao)
 				fmt.Printf("  Latitude:  %.6f\n", pos.Latitude)
@@ -275,6 +280,11 @@ func mlatProcessor(ctx context.Context) {
 				fmt.Printf("  Sensors:   %d\n", pos.NumSensor)
 				if adsbNote != "" {
 					fmt.Print(adsbNote)
+				}
+				if smoothed != nil {
+					fmt.Printf("  [EKF] Smoothed: %.6f, %.6f, %.0fm | %.0f kts hdg %.0f | VS %.0f fpm\n",
+						smoothed.Latitude, smoothed.Longitude, smoothed.Altitude,
+						smoothed.GroundSpeedKts, smoothed.HeadingDeg, smoothed.VerticalRateFpm)
 				}
 				for i, r := range readings {
 					fmt.Printf("    [%d] Sensor=%d  Lat=%.4f  Lon=%.4f  T=%d ns\n",
@@ -291,6 +301,8 @@ func main() {
 
 	locationOverrides := initLocationOverrides()
 	log.Printf("[INIT] Loaded %d sensor location overrides", len(locationOverrides))
+
+	trackManager = mlat.NewTrackManager()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
