@@ -328,6 +328,177 @@ func CalculatePositionWithHint(readings []SensorReading, hintLat, hintLon, hintA
 	return solveFromInitial(estX, estY, estZ, sx, sy, sz, tdoa, n, altPriorZ, altWeight)
 }
 
+// CalculatePosition3SensorAlt solves for aircraft position using exactly 3 sensors
+// and a known barometric/Mode-S altitude (meters). The altitude acts as a hard constraint,
+// reducing unknowns from 3 (x,y,z) to 2 (lat,lon), making 3 sensors sufficient.
+// The altitude is incorporated as a pseudo-measurement with weight 10.0 (tight constraint).
+func CalculatePosition3SensorAlt(readings []SensorReading, altitudeM float64) (*Position, error) {
+	if len(readings) < 3 {
+		return nil, nil
+	}
+
+	sorted := make([]SensorReading, len(readings))
+	copy(sorted, readings)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].Timestamp < sorted[j].Timestamp
+	})
+
+	n := len(sorted)
+	sx, sy, sz := sensorsToECEF(sorted)
+
+	// Timestamps in seconds for Frisch TOA
+	t := make([]float64, n)
+	for i := range sorted {
+		t[i] = float64(sorted[i].Timestamp) * 1e-9
+	}
+
+	// Initial estimate: centroid of sensors at the known altitude
+	var sumLat, sumLon float64
+	for _, r := range sorted {
+		sumLat += r.Latitude
+		sumLon += r.Longitude
+	}
+	estLat := sumLat / float64(n)
+	estLon := sumLon / float64(n)
+	estX, estY, estZ := LatLonAltToECEF(estLat, estLon, altitudeM)
+
+	// The altitude constraint weight: tight (10.0 m sigma) so altitude is nearly fixed.
+	const altConstraintWeight = 10.0
+	_, _, altPriorZ := LatLonAltToECEF(estLat, estLon, altitudeM)
+
+	// Frisch TOA iteration with tight altitude pseudo-measurement
+	for iter := 0; iter < 50; iter++ {
+		d := make([]float64, n)
+		for i := 0; i < n; i++ {
+			dx := estX - sx[i]
+			dy := estY - sy[i]
+			dz := estZ - sz[i]
+			d[i] = math.Sqrt(dx*dx + dy*dy + dz*dz)
+			if d[i] < 1.0 {
+				d[i] = 1.0
+			}
+		}
+
+		// Frisch t0_hat = mean(t_i - d_i/c)
+		var t0Sum float64
+		for i := 0; i < n; i++ {
+			t0Sum += t[i] - d[i]/speedOfLight
+		}
+		t0Hat := t0Sum / float64(n)
+
+		// Mean direction cosines for Frisch Jacobian correction
+		var meanDx, meanDy, meanDz float64
+		for i := 0; i < n; i++ {
+			meanDx += (estX - sx[i]) / d[i]
+			meanDy += (estY - sy[i]) / d[i]
+			meanDz += (estZ - sz[i]) / d[i]
+		}
+		meanDx /= float64(n)
+		meanDy /= float64(n)
+		meanDz /= float64(n)
+
+		// n TOA equations + 1 altitude pseudo-measurement
+		totalEqs := n + 1
+		J := make([][]float64, totalEqs)
+		res := make([]float64, totalEqs)
+
+		for i := 0; i < n; i++ {
+			J[i] = make([]float64, 3)
+			J[i][0] = ((estX-sx[i])/d[i] - meanDx) / speedOfLight
+			J[i][1] = ((estY-sy[i])/d[i] - meanDy) / speedOfLight
+			J[i][2] = ((estZ-sz[i])/d[i] - meanDz) / speedOfLight
+			res[i] = d[i]/speedOfLight - (t[i] - t0Hat)
+		}
+
+		// Altitude pseudo-measurement: tight constraint on Z component
+		J[n] = []float64{0, 0, 1.0 / altConstraintWeight}
+		res[n] = (estZ - altPriorZ) / altConstraintWeight
+
+		// Normal equations
+		JtJ := make([][]float64, 3)
+		JtR := make([]float64, 3)
+		for i := 0; i < 3; i++ {
+			JtJ[i] = make([]float64, 3)
+			for j := 0; j < 3; j++ {
+				for k := 0; k < totalEqs; k++ {
+					JtJ[i][j] += J[k][i] * J[k][j]
+				}
+			}
+			for k := 0; k < totalEqs; k++ {
+				JtR[i] += J[k][i] * res[k]
+			}
+		}
+
+		delta, err := solve3x3(JtJ, JtR)
+		if err != nil {
+			break
+		}
+
+		stepNorm := math.Sqrt(delta[0]*delta[0] + delta[1]*delta[1] + delta[2]*delta[2])
+		damping := 1.0
+		if stepNorm > 100000 {
+			damping = 100000 / stepNorm
+		}
+
+		estX -= damping * delta[0]
+		estY -= damping * delta[1]
+		estZ -= damping * delta[2]
+
+		if stepNorm*damping < 1.0 {
+			break
+		}
+	}
+
+	lat, lon, alt := ECEFToLatLonAlt(estX, estY, estZ)
+
+	if math.IsNaN(lat) || math.IsNaN(lon) || math.IsNaN(alt) {
+		return nil, fmt.Errorf("3-sensor-alt: NaN in solution")
+	}
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		return nil, fmt.Errorf("3-sensor-alt: solution out of bounds: lat=%.2f lon=%.2f", lat, lon)
+	}
+	if alt < -500 || alt > 50000 {
+		return nil, fmt.Errorf("3-sensor-alt: altitude out of bounds: %.0f m", alt)
+	}
+
+	// Compute TOA residual
+	d := make([]float64, n)
+	var t0Sum float64
+	for i := 0; i < n; i++ {
+		dx := estX - sx[i]
+		dy := estY - sy[i]
+		dz := estZ - sz[i]
+		d[i] = math.Sqrt(dx*dx + dy*dy + dz*dz)
+		t0Sum += t[i] - d[i]/speedOfLight
+	}
+	t0Hat := t0Sum / float64(n)
+	var rmsSum float64
+	for i := 0; i < n; i++ {
+		diff := (d[i]/speedOfLight - (t[i] - t0Hat)) * speedOfLight
+		rmsSum += diff * diff
+	}
+	rms := math.Sqrt(rmsSum / float64(n))
+
+	if rms > maxResidual {
+		return nil, fmt.Errorf("3-sensor-alt: residual too large: %.0f m", rms)
+	}
+
+	gdop := computeGDOP(estX, estY, estZ, sx, sy, sz, n)
+	// GDOP threshold is more relaxed for 3-sensor case since altitude is constrained
+	if gdop > maxGDOP*2 {
+		return nil, fmt.Errorf("3-sensor-alt: GDOP too large: %.1f", gdop)
+	}
+
+	return &Position{
+		Latitude:  lat,
+		Longitude: lon,
+		Altitude:  alt,
+		GDOP:      gdop,
+		Residual:  rms,
+		NumSensor: n,
+	}, nil
+}
+
 // CalculatePosition performs TDOA multilateration given 4+ sensor readings.
 func CalculatePosition(readings []SensorReading) (*Position, error) {
 	if len(readings) < 4 {

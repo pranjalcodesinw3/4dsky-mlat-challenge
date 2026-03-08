@@ -148,11 +148,28 @@ func (tr *Track) Predict(dt float64) {
 	tr.Covariance = fpft
 }
 
+// adaptiveMeasurementNoise computes per-axis measurement noise variance from GDOP and residual.
+// R = clip(residual * gdop, 50, 2000)^2
+func adaptiveMeasurementNoise(gdop, residual float64) float64 {
+	v := residual * gdop
+	if v < 50.0 {
+		v = 50.0
+	}
+	if v > 2000.0 {
+		v = 2000.0
+	}
+	return v * v
+}
+
 // Update performs the EKF measurement update using a new MLAT position fix.
 // The measurement model is H = [I3 | 0] (we observe x,y,z directly).
+// gdop and residual are used to compute adaptive measurement noise.
 // Returns true if the update was accepted (passed innovation gating).
-func (tr *Track) Update(pos *Position, t time.Time) bool {
+func (tr *Track) Update(pos *Position, t time.Time, gdop, residual float64) bool {
 	mx, my, mz := LatLonAltToECEF(pos.Latitude, pos.Longitude, pos.Altitude)
+
+	// Adaptive measurement noise: weight good fixes (low GDOP, low residual) more.
+	noiseVar := adaptiveMeasurementNoise(gdop, residual)
 
 	// Innovation (measurement residual):  y = z - H*x
 	innov := [3]float64{
@@ -169,7 +186,7 @@ func (tr *Track) Update(pos *Position, t time.Time) bool {
 		for j := 0; j < 3; j++ {
 			S[i][j] = p[i][j]
 		}
-		S[i][i] += measurementNoiseVar
+		S[i][i] += noiseVar
 	}
 
 	// Innovation gating: Mahalanobis distance = y' * S^-1 * y
@@ -246,13 +263,13 @@ func (tr *Track) Update(pos *Position, t time.Time) bool {
 		}
 	}
 
-	// KRKt: K * R * K'  where R = measurementNoiseVar * I3
-	// = measurementNoiseVar * K * K'
+	// KRKt: K * R * K'  where R = noiseVar * I3
+	// = noiseVar * K * K'
 	var KRKt [6][6]float64
 	for i := 0; i < 6; i++ {
 		for j := 0; j < 6; j++ {
 			for k := 0; k < 3; k++ {
-				KRKt[i][j] += measurementNoiseVar * K[i][k] * K[j][k]
+				KRKt[i][j] += noiseVar * K[i][k] * K[j][k]
 			}
 		}
 	}
@@ -379,8 +396,9 @@ func NewTrackManager() *TrackManager {
 
 // ProcessFix ingests a new MLAT position fix for the given ICAO address.
 // It creates a new track on first contact or predicts+updates an existing one.
+// gdop and residual are forwarded to Update for adaptive measurement noise weighting.
 // Returns the smoothed position after the update, or nil if the update was gated out.
-func (tm *TrackManager) ProcessFix(icao string, pos *Position, t time.Time) *SmoothedPosition {
+func (tm *TrackManager) ProcessFix(icao string, pos *Position, t time.Time, gdop, residual float64) *SmoothedPosition {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
@@ -404,7 +422,7 @@ func (tm *TrackManager) ProcessFix(icao string, pos *Position, t time.Time) *Smo
 	}
 
 	tr.Predict(dt)
-	accepted := tr.Update(pos, t)
+	accepted := tr.Update(pos, t, gdop, residual)
 	if !accepted {
 		return nil
 	}

@@ -100,11 +100,13 @@ type AircraftHistory struct {
 	ADSBTime time.Time
 }
 
-// Global aggregator and track manager
+// Global aggregator, track manager, clock calibrator, and position cache
 var (
 	globalAggregator *aggregator.Aggregator
 	aggregatorOnce   sync.Once
 	trackManager     *mlat.TrackManager
+	clockCal         *mlat.ClockCalibrator
+	posCache         *mlat.PositionCache
 )
 
 func getAggregator() *aggregator.Aggregator {
@@ -196,26 +198,48 @@ func mlatProcessor(ctx context.Context) {
 
 			for _, icao := range readyICAOs {
 				readings := agg.GetReadingsForMLAT(icao)
-				if len(readings) < 4 {
+				if len(readings) < 3 {
 					continue
 				}
+
+				// Apply clock corrections before solving
+				readings = clockCal.NormalizeTimestamps(readings)
 
 				globalStats.mu.Lock()
 				globalStats.mlatAttempts++
 				hist := globalStats.history[icao]
 
-				// Try with ADS-B hint first if available
+				// Try with ADS-B hint first if available (requires 4+ sensors)
 				var pos *mlat.Position
 				var err error
-				if hist != nil && hist.ADSBPos != nil && time.Since(hist.ADSBTime) < 10*time.Second {
+				if len(readings) >= 4 && hist != nil && hist.ADSBPos != nil && time.Since(hist.ADSBTime) < 10*time.Second {
 					pos, err = mlat.CalculatePositionWithHint(readings,
 						hist.ADSBPos.Latitude, hist.ADSBPos.Longitude, hist.ADSBPos.Altitude)
 				}
 				globalStats.mu.Unlock()
 
-				// Fallback to best-subset search
-				if pos == nil {
+				// Fallback: outlier rejection + best-subset (requires 4+ sensors)
+				if pos == nil && len(readings) >= 4 {
+					pos, err = mlat.SolveWithOutlierRejection(readings)
+				}
+				if pos == nil && len(readings) >= 4 {
 					pos, err = mlat.CalculateBestPosition(readings)
+				}
+
+				// 3-sensor + altitude solve: when exactly 3 sensors and we have a known altitude
+				if pos == nil && len(readings) == 3 {
+					globalStats.mu.Lock()
+					h3 := globalStats.history[icao]
+					var knownAlt float64
+					hasAlt := false
+					if h3 != nil && h3.ADSBPos != nil && h3.ADSBPos.HasAlt && time.Since(h3.ADSBTime) < 30*time.Second {
+						knownAlt = h3.ADSBPos.Altitude
+						hasAlt = true
+					}
+					globalStats.mu.Unlock()
+					if hasAlt {
+						pos, err = mlat.CalculatePosition3SensorAlt(readings, knownAlt)
+					}
 				}
 
 				if err != nil {
@@ -227,6 +251,12 @@ func mlatProcessor(ctx context.Context) {
 				}
 
 				now := time.Now()
+
+				// Physical consistency check via position cache
+				if !posCache.IsPhysicallyConsistent(icao, pos) {
+					continue
+				}
+
 				globalStats.mu.Lock()
 
 				// Velocity check: reject physically impossible movement
@@ -267,8 +297,11 @@ func mlatProcessor(ctx context.Context) {
 				globalStats.history[icao].Time = now
 				globalStats.mu.Unlock()
 
-				// Feed position into EKF track smoother
-				smoothed := trackManager.ProcessFix(icao, pos, now)
+				// Update position cache for future prediction and consistency checks
+				posCache.Update(icao, pos, now)
+
+				// Feed position into EKF track smoother with adaptive noise from GDOP/residual
+				smoothed := trackManager.ProcessFix(icao, pos, now, pos.GDOP, pos.Residual)
 
 				fmt.Printf("\n============ MLAT POSITION ============\n")
 				fmt.Printf("  ICAO:      %s\n", icao)
@@ -303,6 +336,8 @@ func main() {
 	log.Printf("[INIT] Loaded %d sensor location overrides", len(locationOverrides))
 
 	trackManager = mlat.NewTrackManager()
+	clockCal = mlat.NewClockCalibrator(cornwallRefLat, cornwallRefLon)
+	posCache = mlat.NewPositionCache()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -409,6 +444,9 @@ func main() {
 					}
 
 					agg.Add(reading)
+
+					// Feed every reading to clock calibrator as potential beacon
+					clockCal.ProcessBeaconFromRaw([]mlat.SensorReading{reading})
 
 					// Extract ADS-B GPS position from DF17 for validation/hints
 					if adsbPos := mlat.ExtractADSBPosition(rawModeS, cornwallRefLat, cornwallRefLon); adsbPos != nil {
