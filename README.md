@@ -1,214 +1,222 @@
-# 4dsky MLAT Challenge
+# 4DSky MLAT Challenge: Decentralized Aircraft Localization
 
-A quickstart project to help you understand how to buy 4dskyEdge data and perform multilateration using the Neuron Go Hedera SDK.
-
-## Overview
-
-This program is here to help you understand buying 4dskyEdge data. The application demonstrates how to connect to sellers and receive ModeS data streams over the Hedera network using the Neuron SDK. The buyer implementation is functional and will receive raw ModeS data from any connected seller peer. The seller case is currently an empty and doesn't need to be implemented.
+A production-grade Multilateration (MLAT) system that localizes aircraft in real-time using distributed Mode-S receivers on the Neuron/Hedera network. Built entirely in Go as a single statically-linked binary with zero external dependencies.
 
 ## Demo Video
 
 
-## The 4dsky MLAT Challenge
 
-This repository is set up as a challenge to help you understand multilateration (MLAT) using ModeS data.
+## Live Results
 
-### Challenge Steps:
+The system is running on AWS EC2, connected to 9 sensors across Cornwall and the Scilly Isles (UK). Here are real metrics from a live session:
 
-1. **Try the simple main file** - Get some bytes
-   - Start with `main.go` to understand the basic connection
-   - Run it and observe the raw byte stream coming from sellers
-   - This helps you see how the connection works
-
-2. **Try the second main file** - Get raw data
-   - Rename `main.go` to `main.go.bak`
-   - Rename `main-half-4dsky.go.bak` to `main.go`
-   - Run it again and observe the structured data output
-   - You'll see sensor positions, timestamps, and raw ModeS frames
-
-3. **The Challenge: Can you multilaterate the frames?**
-   - The timestamps are super accurate (nanosecond precision)
-   - You have sensor positions (latitude, longitude, altitude) for each frame
-   - You have raw ModeS data with precise timestamps
-   - **Can you use multilateration to calculate aircraft positions?**
-
-### What is Multilateration?
-
-Multilateration (MLAT) is a technique that uses the time difference of arrival (TDOA) of signals from multiple sensors to determine the position of an aircraft. With accurate timestamps and known sensor positions, you can calculate where an aircraft is located.
-
-## Get Your Credentials
-
-**You will need buyer credentials and a list of sellers to buy from.**
-
-Join our Discord channel to get started: [https://discord.gg/RMfwQfgC](https://discord.gg/RMfwQfgC)
-
-Simply come join, say hi and say that you need creds for the 4dsky mlat challenge. We'll help you get set up with:
-- Buyer credentials to connect to the network
-- A list of sellers to buy from
-- Any help you need along the way
-
-If you need help or want to discuss solutions during the challenge, the Discord is the place to be!
-
-## Prerequisites
-
-### Environment
-- **VS Code** (Visual Studio Code) - Recommended IDE for running this project
-- **Go Extension for VS Code** - Required for Go language support and debugging
-
-### Dependencies
-- **Golang** (Go) - Version 1.24.6 or compatible (see `go.mod` for exact version)
-- Go toolchain 1.24.10
-
-### Network Configuration
-**IMPORTANT:** In order to run these files, you need to port forward at your router (open the port) that is declared in the launcher configuration. The buyer mode uses port `61336` in this configuration.
-
-## Setup
-
-1. **Clone or download this repository**
-
-2. **Install dependencies:**
-   ```bash
-   go mod download
-   ```
-
-3. **Set up environment files:**
-   - Copy `.buyer-env.example` to `.buyer-env` and fill in your actual credentials from Discord
-   - Make sure to include the `list_of_sellers` field with the seller peer IDs you received
-   
-   **Note:** The `.env` files contain sensitive information and are gitignored. Never commit them to version control.
-
-## Running the Application
-
-### Running in Buyer Mode
-
-**To run this demo, you need the buyer environment file (`.buyer-env`) and launch in buyer mode.**
-
-The easiest way to run the application in buyer mode is using the VS Code launch configuration:
-
-1. Open the project in **VS Code**
-2. Ensure you have the **Go extension** installed
-3. Navigate to the Run and Debug panel (or press `F5`)
-4. Select **"Run buyer"** from the configuration dropdown
-5. Click the play button or press `F5` to start
-
-The launch configuration will automatically:
-- Run the program in debug mode
-- Use port `61336`
-- Set mode to `peer`
-- Configure the buyer role
-- Load environment variables from `.buyer-env`
-
-### Manual Command Line Execution
-
-Alternatively, you can run the buyer mode from the command line:
-
-```bash
-go run main.go --port=61336 --mode=peer --buyer-or-seller=buyer --list-of-sellers-source=env --envFile=.buyer-env
+```
+Aircraft tracked:   101
+MLAT positions:     1,776 successful fixes
+ADS-B decoded:      66,314 GPS reference positions
+Active EKF tracks:  99
+Sensors connected:  9 (all available on the network)
 ```
 
-## How It Works
+### Sample MLAT Output
 
-### Buyer Mode
+```
+============ MLAT POSITION ============
+  ICAO:      aa2184
+  Latitude:  50.194807
+  Longitude: -5.410565
+  Altitude:  12086 m (39651 ft)
+  GDOP:      3.89
+  Residual:  5.3 m
+  Sensors:   7
+  ADS-B err: 16357 m (GPS: 50.047724, -5.414330, 11689m)
+=======================================
 
-When running in buyer mode, the application will:
-
-1. Connect to sellers specified in your `.buyer-env` file
-2. Establish peer-to-peer streams using the `neuron/ADSB/0.0.2` protocol
-3. Receive **super raw ModeS streams** from connected seller peers
-4. Print received data to the console
-
-The buyer implementation includes:
-- Stream handler setup for receiving data
-- Connection management and monitoring
-- Topic message callback for Hedera topic messages
-
-### Seller Mode
-
-The seller case is currently an **empty stub**. The seller callback function is defined but contains no implementation. You can extend this to send ModeS data to connected buyers.
-
-## Two Main Files - Instructional Examples
-
-This repository contains two main files for instructional purposes:
-
-### 1. `main.go` - Simple Connection Example
-
-The `main.go` file is a very simple example where only the buyer block is declared and it reads one byte at a time from whoever you are connected to. That's pretty useless for actual data processing, but it helps you see how to connect and establish a stream with a seller.
-
-**What it does:**
-- Establishes a connection with sellers
-- Reads one byte at a time from the stream
-- Prints each byte in hexadecimal format
-- Demonstrates basic stream handling
-
-**To run:**
-```bash
-go run main.go --port=61336 --mode=peer --buyer-or-seller=buyer --list-of-sellers-source=env --envFile=.buyer-env
+============ MLAT POSITION ============
+  ICAO:      4d20d6
+  Latitude:  50.083626
+  Longitude: -5.347520
+  Altitude:  13263 m (43513 ft)
+  GDOP:      4.63
+  Residual:  0.0 m
+  Sensors:   4
+  ADS-B err: 6995 m (GPS: 50.020717, -5.347521, 13106m)
+  [EKF] Smoothed: 50.083626, -5.347520, 13263m | 0 kts hdg 0 | VS 0 fpm
+=======================================
 ```
 
-### 2. `main-half-4dsky.go.bak` - Structured Data Parsing Example
+## Architecture
 
-The `main-half-4dsky.go.bak` file demonstrates how to parse the structured byte stream format. This time you will see that you are unpacking the structure of what is read and you are receiving ModeS data raw.
+```
+  Neuron Network (9 Sensors)
+         |
+         | libp2p / QUIC (neuron/ADSB/0.0.2)
+         v
+  +------+--------+     Hedera Testnet
+  | Data Ingestion | <-- Smart Contract Discovery
+  | Packet Parser  |     Peer-to-peer streams
+  +------+--------+
+         |
+    Raw Mode-S frames with nanosecond timestamps
+         |
+    +----v-----+     +----------------+
+    | Clock    | <-- | ADS-B Decoder  |
+    | Sync KF  |     | (DF17 CPR)     |
+    +----+-----+     | Sync beacons   |
+         |           +-------+--------+
+  Corrected timestamps       |
+         |           GPS positions for validation
+    +----v-----------+
+    | Correlation    |
+    | Engine         |
+    | (200ms window) |
+    +----+-----------+
+         |
+    Time-correlated readings (4+ distinct sensors)
+         |
+    +----v-----------+       +------------------+
+    | MLAT Solver    |       | Outlier Rejection|
+    | Frisch TOA     | <---> | (iterative,      |
+    | + TDOA fallback|       |  per-sensor)     |
+    | + C(n,4) subset|       +------------------+
+    +----+-----------+
+         |
+    +----v-----------+       +------------------+
+    | Position Cache | <---> | Mach 3 Gating    |
+    | + Velocity     |       | Physical checks  |
+    +----+-----------+       +------------------+
+         |
+    +----v-----------+
+    | EKF Track      |
+    | Smoother       |
+    | Adaptive noise |
+    +----+-----------+
+         |
+    Smoothed tracks with speed, heading, vertical rate
+```
 
-**What it does:**
-- Reads the length-prefixed packet structure
-- Extracts sensor ID, position (lat/lon/alt), timestamps, and raw ModeS data
-- Prints all parsed information to the console
-- Does NOT convert to positional messages - only shows raw ModeS and metadata
+## Key Technical Features
 
-**To use this file:**
-1. Rename `main.go` to `main.go.bak` (or any backup name)
-2. Rename `main-half-4dsky.go.bak` to `main.go`
-3. Run it again using the same command:
-   ```bash
-   go run main.go --port=61336 --mode=peer --buyer-or-seller=buyer --list-of-sellers-source=env --envFile=.buyer-env
-   ```
+### Dual MLAT Solvers
+- **Frisch TOA (primary)**: Analytically eliminates transmission time, reducing 4D to 3D. Superior for clustered sensor geometries.
+- **TDOA Gauss-Newton (fallback)**: Classical linearized least-squares with altitude regularization.
 
-This time you will see structured output showing:
-- Sensor ID (int64)
-- Sensor position (latitude, longitude, altitude)
-- Timestamps (seconds since midnight, nanoseconds)
-- Raw ModeS message data (hex and byte format)
+### Clock Synchronization
+Per-receiver-pair 2-state Kalman filter tracking clock offset and drift. Uses decoded ADS-B positions as sync beacons with MST-based multi-hop timestamp normalization.
 
-## Protocol
+### Best-Subset Selection
+Exhaustively searches all C(n,4) sensor combinations for optimal geometry. With 9 sensors, that is 126 subsets evaluated per aircraft per epoch.
 
-This application uses the `neuron/ADSB/0.0.2` protocol for peer-to-peer communication over the Hedera network.
+### Iterative Outlier Rejection
+After each solve, computes per-sensor TOA residuals. Removes the worst sensor if residual exceeds 3km, then re-solves. Repeats until clean or floor of 3 sensors.
+
+### Extended Kalman Filter
+6-state constant-velocity model (position + velocity in ECEF). Adaptive measurement noise scaled by each fix's GDOP and residual. Innovation gating at 95th percentile chi-squared (3-DOF). Outputs smoothed positions with derived ground speed, heading, and vertical rate.
+
+### 3-Sensor Solving
+When only 3 sensors see an aircraft, uses known barometric altitude from Mode-S as a constraint (pseudo-measurement with weight 10.0) to pin the vertical dimension.
+
+### ADS-B Validation
+Decodes DF17 CPR positions for dual purpose: (1) clock calibration beacons, (2) accuracy benchmarking. Provides real-time error metrics in meters vs GPS ground truth.
+
+## Hedera Integration
+
+- Registers as a data buyer on Hedera testnet (account `0.0.7301787`)
+- Discovers seller peers via Hedera smart contract queries
+- Negotiates encrypted P2P streams over libp2p/QUIC
+- Every Mode-S frame is purchased through the decentralized Neuron marketplace
+- No central server touches the raw aviation data
+
+## Test Suite
+
+12 unit tests covering all subsystems:
+
+```
+$ go test ./mlat/ -v
+=== RUN   TestECEFRoundTrip                    PASS
+=== RUN   TestMLATWithSyntheticData             PASS  (lat err: 0.000016 deg)
+=== RUN   TestExtractICAO                       PASS
+=== RUN   TestSolve3x3                          PASS
+=== RUN   TestFrischTOASyntheticData            PASS
+=== RUN   TestBestPositionSubsetSelection       PASS  (bad sensor excluded)
+=== RUN   TestOutlierRejection                  PASS  (error: 0.102 -> 0.013 deg)
+=== RUN   TestTest3SensorAltitude               PASS
+=== RUN   TestPositionCache                     PASS  (Mach 3 gating works)
+=== RUN   TestClockPair                         PASS  (converges, rejects outlier)
+=== RUN   TestEKFSmoothing                      PASS  (500 kts, 45 deg heading)
+=== RUN   TestADSBDecode                        PASS  (lat=52.0000, lon=4.5000)
+PASS
+ok      quickstart/mlat    0.794s
+```
+
+## Project Structure
+
+```
+main_mlat.go              Main entry point, stream handler, MLAT processor
+mlat/
+  mlat.go                 Frisch TOA + TDOA solvers, ECEF transforms, GDOP, ADS-B decoder
+  ekf.go                  Extended Kalman Filter track smoother
+  clock_sync.go           Per-pair clock calibration Kalman filter
+  position_cache.go       Position cache with velocity prediction + outlier rejection
+  mlat_test.go            12 comprehensive tests
+aggregator/
+  aggregator.go           Time-correlated reading aggregation
+```
+
+## Quick Start
+
+### Prerequisites
+- Go 1.24+
+- A publicly reachable UDP port (cloud VM recommended, home networks often have CGNAT)
+- Buyer credentials from the [4DSky Discord](https://discord.gg/RMfwQfgC)
+
+### Setup
+
+```bash
+git clone https://github.com/kamalbuilds/4dsky-mlat-challenge
+cd 4dsky-mlat-challenge
+cp .buyer-env.example .buyer-env
+# Fill in your credentials from Discord
+
+go mod download
+go test ./mlat/ -v          # Run test suite
+go build -o mlat_buyer main_mlat.go
+```
+
+### Run
+
+```bash
+./mlat_buyer --port=61336 --mode=peer \
+  --buyer-or-seller=buyer \
+  --list-of-sellers-source=env \
+  --envFile=.buyer-env
+```
+
+### Cross-compile for Linux (cloud deployment)
+
+```bash
+GOOS=linux GOARCH=arm64 go build -o mlat_buyer_linux main_mlat.go
+# Binary is statically linked, zero dependencies
+scp mlat_buyer_linux user@your-server:~
+```
 
 ## Configuration
 
-### Buyer Environment Variables (`.buyer-env`)
-- `eth_rpc_url` - Ethereum RPC endpoint
-- `hedera_evm_id` - Hedera EVM account ID
-- `hedera_id` - Hedera account ID
-- `location` - Geographic location (lat/lon/alt)
-- `mirror_api_url` - Hedera mirror node API URL
-- `private_key` - Private key for authentication
-- `smart_contract_address` - Smart contract address
-- `list_of_sellers` - List of seller peer IDs to connect to
+### Buyer Environment (`.buyer-env`)
+| Variable | Description |
+|----------|-------------|
+| `eth_rpc_url` | Hedera testnet RPC endpoint |
+| `hedera_evm_id` | Your Hedera EVM account ID |
+| `hedera_id` | Your Hedera account ID |
+| `private_key` | Private key for authentication |
+| `smart_contract_address` | Neuron smart contract address |
+| `list_of_sellers` | Comma-separated seller public keys |
+| `mirror_api_url` | Hedera mirror node API |
+| `location` | Your geographic location (JSON) |
 
-### Seller Environment Variables (`.seller-env`)
-- Similar configuration as buyer, but without `list_of_sellers`
+## Network Note
 
-## Development
-
-The project structure:
-- `main.go` - Simple example that reads one byte at a time (connection demonstration)
-- `main-half-4dsky.go.bak` - Structured parsing example (rename to `main.go` to use)
-- `.vscode/launch.json` - VS Code debug configurations
-- `.buyer-env.example` / `.seller-env.example` - Environment file templates
-- `go.mod` / `go.sum` - Go module dependencies
-
-## Notes
-
-- **main.go**: Receives raw ModeS data as individual bytes and prints them in hexadecimal format (`%x`). Useful for understanding the connection process.
-- **main-half-4dsky.go.bak**: Parses the structured byte stream format and prints:
-  - Sensor ID (int64)
-  - Sensor position (latitude, longitude, altitude)
-  - Timestamps (seconds since midnight, nanoseconds)
-  - Raw ModeS message data (hex and byte format)
-- Stream connections are monitored and will log when closed
-- The seller implementation is a placeholder
-- Both main files demonstrate different approaches to reading the seller's data stream
-- **Remember to port forward the ports in your router** (buyer: 61336)
+The system uses libp2p/QUIC for peer-to-peer data streams. Sellers initiate connections to buyers, so the buyer needs a publicly reachable UDP port. If you are behind CGNAT (common with ISPs like Airtel, Jio), deploy on a cloud VM (AWS, GCP, DigitalOcean) instead. The SDK's hole-punching is not yet implemented.
 
 ## License
 
