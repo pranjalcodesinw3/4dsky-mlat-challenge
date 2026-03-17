@@ -21,6 +21,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"os"
 	"sync"
 	"time"
 
@@ -100,13 +101,15 @@ type AircraftHistory struct {
 	ADSBTime time.Time
 }
 
-// Global aggregator, track manager, clock calibrator, and position cache
+// Global aggregator, track manager, clock calibrator, position cache, HCS publisher, and web server
 var (
 	globalAggregator *aggregator.Aggregator
 	aggregatorOnce   sync.Once
 	trackManager     *mlat.TrackManager
 	clockCal         *mlat.ClockCalibrator
 	posCache         *mlat.PositionCache
+	hcsPublisher     *mlat.HCSPublisher
+	webServer        *mlat.WebServer
 )
 
 func getAggregator() *aggregator.Aggregator {
@@ -279,6 +282,11 @@ func mlatProcessor(ctx context.Context) {
 
 				globalStats.mlatSuccesses++
 
+				// Attest the fix to Hedera Consensus Service asynchronously
+				if hcsPublisher != nil {
+					hcsPublisher.PublishFix(icao, pos, len(readings))
+				}
+
 				// ADS-B validation: compute error vs last known GPS fix
 				adsbNote := ""
 				if hist != nil && hist.ADSBPos != nil && time.Since(hist.ADSBTime) < 5*time.Second {
@@ -302,6 +310,11 @@ func mlatProcessor(ctx context.Context) {
 
 				// Feed position into EKF track smoother with adaptive noise from GDOP/residual
 				smoothed := trackManager.ProcessFix(icao, pos, now, pos.GDOP, pos.Residual)
+
+				// Broadcast to live web map
+				if webServer != nil {
+					webServer.BroadcastPosition(icao, pos, smoothed)
+				}
 
 				fmt.Printf("\n============ MLAT POSITION ============\n")
 				fmt.Printf("  ICAO:      %s\n", icao)
@@ -338,6 +351,26 @@ func main() {
 	trackManager = mlat.NewTrackManager()
 	clockCal = mlat.NewClockCalibrator(cornwallRefLat, cornwallRefLon)
 	posCache = mlat.NewPositionCache()
+
+	// Initialize HCS attestation publisher
+	hcsAccountID := os.Getenv("hedera_id")
+	hcsPrivKey := os.Getenv("private_key")
+	if hcsAccountID != "" && hcsPrivKey != "" {
+		pub, err := mlat.NewHCSPublisher(hcsAccountID, hcsPrivKey)
+		if err != nil {
+			log.Printf("[HCS] Failed to initialize publisher: %v", err)
+		} else {
+			hcsPublisher = pub
+			defer hcsPublisher.Close()
+			log.Printf("[HCS] Publisher ready")
+		}
+	} else {
+		log.Println("[HCS] hedera_id or private_key not set, skipping HCS attestation")
+	}
+
+	// Start live web map server
+	webServer = mlat.NewWebServer(":8080")
+	webServer.Start()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
