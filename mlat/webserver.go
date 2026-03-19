@@ -73,6 +73,13 @@ func (ws *WebServer) Start() {
 // BroadcastPosition stores the fix and pushes it to all SSE clients.
 // Call this after every successful MLAT fix.
 func (ws *WebServer) BroadcastPosition(icao string, pos *Position, smoothed *SmoothedPosition) {
+	// Filter out clearly bad fixes before broadcasting to the map
+	if pos.Altitude < 0 || pos.Altitude > 20000 { // above 20km (~65,000 ft) is unrealistic
+		return
+	}
+	if pos.GDOP > 60 { // very poor geometry, skip for visualization
+		return
+	}
 	ev := positionEvent{
 		ICAO:      icao,
 		Latitude:  pos.Latitude,
@@ -324,12 +331,13 @@ const indexHTML = `<!DOCTYPE html>
     return '#f85149';
   }
 
-  function makeIcon(color) {
+  function makeIcon(color, heading) {
+    const rot = (heading || 0);
     return L.divIcon({
-      html: '<div style="width:16px;height:16px;border-radius:50%;background:' + color + ';border:2px solid rgba(255,255,255,0.7);box-shadow:0 0 6px ' + color + ';"></div>',
+      html: '<div style="font-size:20px;color:' + color + ';text-shadow:0 0 6px ' + color + ',0 0 2px #000;transform:rotate(' + rot + 'deg);line-height:1;">&#9992;</div>',
       className: '',
-      iconSize: [16, 16],
-      iconAnchor: [8, 8],
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
     });
   }
 
@@ -357,10 +365,10 @@ const indexHTML = `<!DOCTYPE html>
 
     if (!aircraft[d.icao]) {
       // New aircraft
-      const marker = L.marker([d.lat, d.lon], { icon: makeIcon(color) })
+      const marker = L.marker([d.lat, d.lon], { icon: makeIcon(color, d.heading) })
         .addTo(map)
         .bindPopup(popupHTML(d));
-      const poly = L.polyline([], { color: color, weight: 1.5, opacity: 0.6 }).addTo(map);
+      const poly = L.polyline([], { color: color, weight: 1.5, opacity: 0.5 }).addTo(map);
       aircraft[d.icao] = { marker, poly, trail: [] };
     }
 
@@ -368,7 +376,7 @@ const indexHTML = `<!DOCTYPE html>
 
     // Update marker
     ac.marker.setLatLng([d.lat, d.lon]);
-    ac.marker.setIcon(makeIcon(color));
+    ac.marker.setIcon(makeIcon(color, d.heading));
     ac.marker.setPopupContent(popupHTML(d));
 
     // Update trail (last 10 points)
