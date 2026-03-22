@@ -74,10 +74,10 @@ func (ws *WebServer) Start() {
 // Call this after every successful MLAT fix.
 func (ws *WebServer) BroadcastPosition(icao string, pos *Position, smoothed *SmoothedPosition) {
 	// Filter out clearly bad fixes before broadcasting to the map
-	if pos.Altitude < 0 || pos.Altitude > 20000 { // above 20km (~65,000 ft) is unrealistic
+	if pos.Altitude < 0 || pos.Altitude > 15500 { // above ~50,000 ft is unrealistic for commercial
 		return
 	}
-	if pos.GDOP > 60 { // very poor geometry, skip for visualization
+	if pos.GDOP > 50 { // poor geometry, skip for visualization
 		return
 	}
 	ev := positionEvent{
@@ -192,6 +192,10 @@ const indexHTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>4DSky MLAT Live Tracker</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+.icao-label { background:rgba(0,0,0,0.7)!important; border:1px solid rgba(88,166,255,0.4)!important; color:#58a6ff!important; font-family:'JetBrains Mono',monospace; font-size:10px!important; padding:1px 4px!important; border-radius:3px!important; box-shadow:none!important; }
+.icao-label::before { border-right-color:rgba(0,0,0,0.7)!important; }
+</style>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -367,7 +371,8 @@ const indexHTML = `<!DOCTYPE html>
       // New aircraft
       const marker = L.marker([d.lat, d.lon], { icon: makeIcon(color, d.heading) })
         .addTo(map)
-        .bindPopup(popupHTML(d));
+        .bindPopup(popupHTML(d))
+        .bindTooltip(d.icao.toUpperCase(), { permanent: true, direction: 'right', offset: [12, 0], className: 'icao-label' });
       const poly = L.polyline([], { color: color, weight: 1.5, opacity: 0.5 }).addTo(map);
       aircraft[d.icao] = { marker, poly, trail: [] };
     }
